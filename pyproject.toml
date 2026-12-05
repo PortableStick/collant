@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "collant"
+version = "0.1.0"
+description = "Des post-it redimensionnables sur le bureau, épinglables au-dessus des autres fenêtres, avec captures d'écran."
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "PortableStick" }]
+requires-python = ">=3.10"
+dependencies = ["PySide6-Essentials>=6.5"]
+
+[project.scripts]
+collant = "collant.app:main"
+
+[tool.setuptools]
+packages = ["collant"]
