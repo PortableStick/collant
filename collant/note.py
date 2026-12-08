@@ -2,9 +2,10 @@
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
-    QColor, QCursor, QDesktopServices, QFont, QIcon, QImage, QKeySequence, QPainter,
+    QColor, QCursor, QDesktopServices, QFont, QIcon, QImage, QImageReader, QKeySequence, QPainter,
     QPainterPath, QPalette, QPen, QPixmap, QShortcut, QTextBlockFormat, QTextCharFormat,
-    QTextCursor, QTextDocumentFragment, QTextFormat, QTextImageFormat, QTextListFormat,
+    QTextCursor, QTextDocument, QTextDocumentFragment, QTextFormat, QTextImageFormat,
+    QTextListFormat,
 )
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QMenu, QSizeGrip, QTextEdit, QToolButton, QVBoxLayout,
@@ -27,6 +28,7 @@ COLORS = {
 EDGE = 6          # largeur de la zone de redimensionnement sur les bords
 TITLE_H = 28
 RADIUS = 7        # coins arrondis
+DISPLAY_MAX = 1000  # largeur max (px) d'une image gardée en mémoire pour l'affichage
 FOLD = 16         # coin corné en bas à droite (c'est aussi la poignée de redimensionnement)
 PLACEHOLDER = "Écris ici…\n\n# titre   - liste   [ ] tâche\n**gras**   *italique*   `code`"
 
@@ -189,9 +191,25 @@ class NoteEdit(QTextEdit):
 
     def _natural_size(self, src):
         if src not in self._natural:
-            img = QImage(str(DATA_DIR / src))
-            self._natural[src] = img.size() if not img.isNull() else None
+            # on lit juste l'en-tête du fichier, sans décoder l'image
+            size = QImageReader(str(DATA_DIR / src)).size()
+            self._natural[src] = size if size.isValid() else None
         return self._natural[src]
+
+    def loadResource(self, kind, url):
+        """Les images sont gardées en mémoire en taille réduite : une capture 2560x1600
+        décodée pèse ~16 Mo, alors qu'elle s'affiche sur quelques centaines de pixels.
+        L'original reste sur le disque (double-clic pour l'ouvrir)."""
+        path = url.toLocalFile() if url.isLocalFile() else str(DATA_DIR / url.path())
+        if kind == QTextDocument.ImageResource and path.startswith(str(DATA_DIR)):
+            reader = QImageReader(path)
+            size = reader.size()
+            if size.isValid() and size.width() > DISPLAY_MAX:
+                reader.setScaledSize(size.scaled(DISPLAY_MAX, size.height(), Qt.KeepAspectRatio))
+            img = reader.read()
+            if not img.isNull():
+                return img
+        return super().loadResource(kind, url)
 
     def fit_images(self):
         """Adapte la largeur des images à la largeur de la note."""
