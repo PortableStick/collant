@@ -3,14 +3,15 @@
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor, QCursor, QDesktopServices, QFont, QIcon, QImage, QKeySequence, QPainter,
-    QPen, QPixmap, QShortcut, QTextBlockFormat, QTextCharFormat, QTextCursor,
-    QTextImageFormat, QTextListFormat,
+    QPainterPath, QPalette, QPen, QPixmap, QShortcut, QTextBlockFormat, QTextCharFormat,
+    QTextCursor, QTextDocumentFragment, QTextFormat, QTextImageFormat, QTextListFormat,
 )
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QMenu, QSizeGrip, QTextEdit, QToolButton, QVBoxLayout,
     QWidget,
 )
 
+from .markdown import CHEATSHEET, LOOKS_LIKE_MD, MarkdownEngine, block_kind
 from .store import DATA_DIR
 
 COLORS = {
@@ -25,6 +26,9 @@ COLORS = {
 }
 EDGE = 6          # largeur de la zone de redimensionnement sur les bords
 TITLE_H = 28
+RADIUS = 7        # coins arrondis
+FOLD = 16         # coin corné en bas à droite (c'est aussi la poignée de redimensionnement)
+PLACEHOLDER = "Écris ici…\n\n# titre   - liste   [ ] tâche\n**gras**   *italique*   `code`"
 
 
 def paint_icon(kind, color, size=40):
@@ -69,6 +73,18 @@ def paint_icon(kind, color, size=40):
     return QIcon(pm)
 
 
+def swatch(hexa, size=14):
+    pm = QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(QPen(QColor(hexa).darker(140), 1))
+    p.setBrush(QColor(hexa))
+    p.drawRoundedRect(QRectF(1, 1, size - 2, size - 2), 3, 3)
+    p.end()
+    return QIcon(pm)
+
+
 def text_color(bg):
     return "#eceff1" if QColor(bg).lightness() < 110 else "#212121"
 
@@ -86,6 +102,9 @@ class NoteEdit(QTextEdit):
         self.document().setBaseUrl(QUrl.fromLocalFile(str(DATA_DIR) + "/"))
         self.document().setDocumentMargin(8)
         self._natural = {}  # src -> QSize d'origine de l'image
+        self.md = MarkdownEngine(self)
+        self.setPlaceholderText(PLACEHOLDER)
+        self.viewport().setMouseTracking(True)
 
     # --- images ---------------------------------------------------------
     def canInsertFromMimeData(self, source):
@@ -110,10 +129,35 @@ class NoteEdit(QTextEdit):
             # copier/coller d'une note à l'autre : on garde tout
             super().insertFromMimeData(source)
             return
-        if source.hasHtml() and source.hasText():
-            self.insertPlainText(source.text())
+        text = source.text() if source.hasText() else ""
+        if text and LOOKS_LIKE_MD.search(text):
+            # du Markdown collé (README, notes…) : on le met en forme directement
+            self.textCursor().insertFragment(QTextDocumentFragment.fromMarkdown(text))
+            self.md.normalize()
+            return
+        if text:
+            # texte riche d'un navigateur : on ne garde que le texte, pas les polices / couleurs
+            self.insertPlainText(text)
             return
         super().insertFromMimeData(source)
+
+    def paste_plain(self):
+        text = self.window().app.clipboard().text()
+        if text:
+            self.insertPlainText(text)
+
+    def to_markdown(self):
+        # le HTML ne garde pas le niveau de citation : on le remet avant l'export
+        doc = self.document().clone()
+        block = doc.begin()
+        while block.isValid():
+            if block_kind(block) == "quote":
+                c = QTextCursor(block)
+                bf = block.blockFormat()
+                bf.setProperty(QTextFormat.BlockQuoteLevel, 1)
+                c.setBlockFormat(bf)
+            block = block.next()
+        return doc.toMarkdown().replace("\ufffc", "").strip() + "\n"
 
     @staticmethod
     def _local_images(source):
@@ -191,15 +235,16 @@ class NoteEdit(QTextEdit):
         cur = self.textCursor()
         block = cur.block()
         if block.blockFormat().marker() != QTextBlockFormat.MarkerType.NoMarker:
-            # on enlève la liste
-            fmt = block.blockFormat()
-            fmt.setMarker(QTextBlockFormat.MarkerType.NoMarker)
-            cur.setBlockFormat(fmt)
-            lst = block.textList()
+            # on enlève la case et on sort de la liste
+            cur.beginEditBlock()
+            lst = cur.currentList()
             if lst:
-                lst.remove(block)
-                fmt.setIndent(0)
-                cur.setBlockFormat(fmt)
+                lst.remove(cur.block())
+            fmt = cur.blockFormat()
+            fmt.setMarker(QTextBlockFormat.MarkerType.NoMarker)
+            fmt.setIndent(0)
+            cur.setBlockFormat(fmt)
+            cur.endEditBlock()
             return
         lf = QTextListFormat()
         lf.setStyle(QTextListFormat.Style.ListDisc)
@@ -209,6 +254,11 @@ class NoteEdit(QTextEdit):
         cur.setBlockFormat(fmt)
 
     def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and e.modifiers() & Qt.ControlModifier:
+            href = self.anchorAt(e.position().toPoint())
+            if href:
+                QDesktopServices.openUrl(QUrl(href))
+                return
         if e.button() == Qt.LeftButton:
             cur = self.cursorForPosition(e.position().toPoint())
             block = cur.block()
@@ -226,7 +276,19 @@ class NoteEdit(QTextEdit):
                     return
         super().mousePressEvent(e)
 
+    def mouseMoveEvent(self, e):
+        pos = e.position().toPoint()
+        on_link = bool(self.anchorAt(pos))
+        self.viewport().setCursor(Qt.PointingHandCursor if on_link else Qt.IBeamCursor)
+        self.viewport().setToolTip("Ctrl+clic pour ouvrir le lien" if on_link else "")
+        super().mouseMoveEvent(e)
+
     def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Backspace and self.md.on_backspace():
+            return
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter) and not e.modifiers() & Qt.ShiftModifier:
+            if self.md.on_enter():
+                return
         # Entrée sur une ligne cochable vide = on sort de la liste
         if e.key() in (Qt.Key_Return, Qt.Key_Enter):
             block = self.textCursor().block()
@@ -241,6 +303,8 @@ class NoteEdit(QTextEdit):
                 cur.setBlockFormat(fmt)
                 return
         super().keyPressEvent(e)
+        if e.text() and not e.modifiers() & (Qt.ControlModifier | Qt.AltModifier):
+            self.md.after_char(e.text())
 
     def mouseDoubleClickEvent(self, e):
         src = self.image_at(e.position().toPoint())
@@ -290,6 +354,12 @@ class TitleBar(QWidget):
         self.menu_btn = btn("menu", "Options", note.show_menu)
         self.close_btn = btn("close", "Supprimer la note  (Ctrl+Shift+Suppr)\nrécupérable via « Restaurer »", note.delete)
 
+    def set_buttons_visible(self, show):
+        for b in (self.new_btn, self.shot_btn, self.menu_btn, self.close_btn):
+            b.setVisible(show)
+        # la punaise reste visible quand la note est épinglée, c'est l'indicateur
+        self.pin_btn.setVisible(show or self.note.data.get("pinned", False))
+
     def recolor(self, fg, pinned):
         for b in (self.new_btn, self.pin_btn, self.shot_btn, self.menu_btn, self.close_btn):
             kind = b.property("kind")
@@ -319,23 +389,22 @@ class NoteWindow(QWidget):
         self.nid = nid
         self.data = data
         self.setAttribute(Qt.WA_DeleteOnClose, False)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setMouseTracking(True)
+        self._hover = False
         self.setMinimumSize(150, TITLE_H + 6)
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(EDGE // 2, 0, EDGE // 2, EDGE // 2)
+        lay.setContentsMargins(EDGE // 2, 0, EDGE // 2, EDGE // 2 + 2)
         lay.setSpacing(0)
         self.bar = TitleBar(self)
         lay.addWidget(self.bar)
         self.edit = NoteEdit(app.store, self)
         lay.addWidget(self.edit, 1)
-        grip_row = QHBoxLayout()
-        grip_row.setContentsMargins(0, 0, 0, 0)
-        grip_row.addStretch()
+        # poignée posée à la main sur le coin corné (hors layout)
         self.grip = QSizeGrip(self)
-        self.grip.setFixedSize(14, 14)
-        grip_row.addWidget(self.grip)
-        lay.addLayout(grip_row)
+        self.grip.setFixedSize(FOLD, FOLD)
+        self.grip.setToolTip("Glisser pour redimensionner")
 
         self.edit.setHtml(data.get("html", ""))
         self.edit.document().setModified(False)
@@ -358,6 +427,7 @@ class NoteWindow(QWidget):
         if data.get("rolled"):
             self._apply_rolled(True)
         self._update_title()
+        self._sync_buttons()
 
     # --- raccourcis -----------------------------------------------------
     def _shortcuts(self):
@@ -381,6 +451,8 @@ class NoteWindow(QWidget):
         sc("Ctrl+-", lambda: self.zoom(-1))
         sc("Ctrl+0", lambda: self.zoom(0))
         sc("Ctrl+R", self.toggle_rolled)
+        sc("Ctrl+Shift+V", self.edit.paste_plain)
+        sc("Ctrl+Shift+C", self.copy_markdown)
         for i, name in enumerate(COLORS, start=1):
             sc(f"Ctrl+{i}", lambda n=name: self.set_color(n))
 
@@ -402,24 +474,89 @@ class NoteWindow(QWidget):
     def apply_style(self):
         bg = COLORS.get(self.data["color"], COLORS["jaune"])
         fg = text_color(bg)
-        dark = QColor(bg).darker(112).name()
-        border = "#e53935" if self.data.get("pinned") else QColor(bg).darker(130).name()
-        self.setStyleSheet(f"""
-            NoteWindow {{ background: {bg}; border: 1px solid {border}; }}
-            QTextEdit {{ background: transparent; color: {fg}; selection-background-color: {dark}; selection-color: {fg}; }}
-            TitleBar {{ background: {dark}; }}
-            QLabel {{ color: {fg}; font-size: 9pt; }}
-            QToolButton {{ border: none; padding: 2px; border-radius: 3px; }}
-            QToolButton:hover {{ background: rgba(0,0,0,40); }}
-            QScrollBar:vertical {{ width: 6px; background: transparent; }}
-            QScrollBar::handle:vertical {{ background: rgba(0,0,0,60); border-radius: 3px; min-height: 20px; }}
-            QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
-            QSizeGrip {{ background: transparent; }}
+        dark = QColor(bg).darker(115).name()
+        light_bg = QColor(bg).lightness() >= 110
+        hover = "rgba(0,0,0,30)" if light_bg else "rgba(255,255,255,40)"
+        handle = "rgba(0,0,0,55)" if light_bg else "rgba(255,255,255,70)"
+        self.edit.setStyleSheet(f"""
+            QTextEdit {{ background: transparent; color: {fg}; border: none;
+                         selection-background-color: {dark}; selection-color: {fg}; }}
+            QScrollBar:vertical {{ width: 6px; background: transparent; margin: 2px; }}
+            QScrollBar::handle:vertical {{ background: {handle}; border-radius: 3px; min-height: 24px; }}
+            QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ height: 0; background: none; }}
         """)
+        self.bar.setStyleSheet(f"""
+            QLabel {{ color: {fg}; font-size: 9pt; }}
+            QToolButton {{ border: none; padding: 3px; border-radius: 4px; }}
+            QToolButton:hover {{ background: {hover}; }}
+            QToolButton:pressed {{ background: {handle}; }}
+        """)
+        self.grip.setStyleSheet("background: transparent;")
+        pal = self.edit.palette()
+        ph = QColor(fg)
+        ph.setAlpha(110)
+        pal.setColor(QPalette.PlaceholderText, ph)
+        self.edit.setPalette(pal)
         self.bar.recolor(fg, self.data.get("pinned", False))
-        self.bar.setAutoFillBackground(True)
-        self.setAttribute(Qt.WA_StyledBackground, True)
-        self.bar.setAttribute(Qt.WA_StyledBackground, True)
+        self._sync_buttons()
+        self.update()
+
+    def paintEvent(self, e):
+        bg = QColor(COLORS.get(self.data["color"], COLORS["jaune"]))
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        rolled = self.data.get("rolled", False)
+
+        # corps de la note, avec le coin en bas à droite coupé
+        path = QPainterPath()
+        path.moveTo(r.left() + RADIUS, r.top())
+        path.lineTo(r.right() - RADIUS, r.top())
+        path.quadTo(r.right(), r.top(), r.right(), r.top() + RADIUS)
+        if rolled:
+            path.lineTo(r.right(), r.bottom() - RADIUS)
+            path.quadTo(r.right(), r.bottom(), r.right() - RADIUS, r.bottom())
+        else:
+            path.lineTo(r.right(), r.bottom() - FOLD)
+            path.lineTo(r.right() - FOLD, r.bottom())
+        path.lineTo(r.left() + RADIUS, r.bottom())
+        path.quadTo(r.left(), r.bottom(), r.left(), r.bottom() - RADIUS)
+        path.lineTo(r.left(), r.top() + RADIUS)
+        path.quadTo(r.left(), r.top(), r.left() + RADIUS, r.top())
+        p.setPen(QPen(bg.darker(125), 1))
+        p.setBrush(bg)
+        p.drawPath(path)
+
+        # barre du haut un peu plus foncée
+        p.save()
+        p.setClipPath(path)
+        p.fillRect(QRectF(0, 0, self.width(), TITLE_H), bg.darker(106))
+        p.restore()
+
+        if not rolled:
+            # le coin corné
+            fold = QPainterPath()
+            fold.moveTo(r.right(), r.bottom() - FOLD)
+            fold.lineTo(r.right() - FOLD + 3, r.bottom() - FOLD + 3)
+            fold.quadTo(r.right() - FOLD, r.bottom() - FOLD, r.right() - FOLD, r.bottom())
+            fold.closeSubpath()
+            p.setPen(QPen(bg.darker(135), 1))
+            p.setBrush(bg.darker(118))
+            p.drawPath(fold)
+        p.end()
+
+    def _sync_buttons(self):
+        self.bar.set_buttons_visible(self._hover or self.isActiveWindow())
+
+    def enterEvent(self, e):
+        self._hover = True
+        self._sync_buttons()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._hover = False
+        self._sync_buttons()
+        super().leaveEvent(e)
 
     def apply_font(self):
         f = self.edit.document().defaultFont()
@@ -446,7 +583,7 @@ class NoteWindow(QWidget):
         text = self.edit.toPlainText().strip().replace("￼", "").strip()
         first = text.splitlines()[0] if text else ""
         if not first and "<img" in self.data.get("html", ""):
-            first = "🖼 capture"
+            first = "Capture"
         self.setWindowTitle(f"{first or 'Note'} — Collant")
         short = first if len(first) < 28 else first[:26] + "…"
         self.bar.title.setText(short if self.data.get("rolled") else "")
@@ -487,6 +624,7 @@ class NoteWindow(QWidget):
             self.data["h"] = self.height()
         self.data["rolled"] = rolled
         self._apply_rolled(rolled)
+        self.update()
         self._update_title()
         self.changed.emit(self.nid)
 
@@ -512,7 +650,7 @@ class NoteWindow(QWidget):
         m = QMenu(self)
         colors = m.addMenu("Couleur")
         for i, (name, hexa) in enumerate(COLORS.items(), start=1):
-            a = colors.addAction(f"{name}\tCtrl+{i}")
+            a = colors.addAction(swatch(hexa), f"{name.capitalize()}\tCtrl+{i}")
             a.setCheckable(True)
             a.setChecked(self.data["color"] == name)
             a.triggered.connect(lambda _=False, n=name: self.set_color(n))
@@ -530,6 +668,13 @@ class NoteWindow(QWidget):
         m.addAction("Replier / déplier\tCtrl+R", self.toggle_rolled)
         m.addAction("Liste à cocher\tCtrl+L", self.edit.toggle_checklist)
         m.addAction("Capture d'écran\tCtrl+Shift+S", self.capture)
+        md = m.addMenu("Markdown")
+        md.addAction("Copier en Markdown\tCtrl+Shift+C", self.copy_markdown)
+        md.addAction("Coller sans mise en forme\tCtrl+Shift+V", self.edit.paste_plain)
+        md.addSeparator()
+        for syntax, what in CHEATSHEET:
+            a = md.addAction(f"{syntax}\t{what}")
+            a.setEnabled(False)
         m.addSeparator()
         m.addAction("Copier le texte", self.copy_text)
         m.addAction("Masquer\tCtrl+W", self.hide_note)
@@ -542,6 +687,9 @@ class NoteWindow(QWidget):
 
     def copy_text(self):
         self.app.clipboard().setText(self.edit.toPlainText().replace("￼", ""))
+
+    def copy_markdown(self):
+        self.app.clipboard().setText(self.edit.to_markdown())
 
     def hide_note(self):
         self.data["visible"] = False
@@ -593,6 +741,8 @@ class NoteWindow(QWidget):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
+        self.grip.move(self.width() - FOLD, self.height() - FOLD)
+        self.grip.raise_()
         self.data["w"] = self.width()
         if not (self.edit.isHidden() or self.data.get("rolled")):
             self.data["h"] = self._full_h = self.height()
@@ -605,8 +755,10 @@ class NoteWindow(QWidget):
         self.changed.emit(self.nid)
 
     def changeEvent(self, e):
-        if e.type() == QEvent.ActivationChange and self.isActiveWindow():
-            self.app.last_active = self.nid
+        if e.type() == QEvent.ActivationChange:
+            if self.isActiveWindow():
+                self.app.last_active = self.nid
+            self._sync_buttons()
         super().changeEvent(e)
 
     def closeEvent(self, e):

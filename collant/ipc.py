@@ -4,7 +4,8 @@ import os
 
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
-SERVER_NAME = f"collant-{os.getuid()}"
+# COLLANT_INSTANCE permet de lancer une instance séparée (tests, dev)
+SERVER_NAME = f"collant-{os.getuid()}" + (f"-{os.environ['COLLANT_INSTANCE']}" if os.environ.get("COLLANT_INSTANCE") else "")
 
 
 def send(command):

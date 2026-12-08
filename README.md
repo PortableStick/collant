@@ -6,16 +6,40 @@ On peut en ouvrir autant que l’on veut, y coller du texte, des listes à coche
 
 ## Fonctionnalités
 
-- Notes redimensionnables par les bords ou par le coin en bas à droite, déplaçables par la barre du haut ;
-- Mode « toujours au-dessus » activable note par note (Ctrl+T ou l’icône punaise), la note épinglée a alors un contour rouge ;
+- Notes redimensionnables par les bords ou par le coin corné en bas à droite, déplaçables par la barre du haut ;
+- Mode « toujours au-dessus » activable note par note (Ctrl+T ou l’icône punaise), la punaise devient alors rouge et reste affichée ;
+- Mise en forme Markdown à la volée : on tape `# `, `- `, `[ ] `, `**gras**`… et la note se met en forme tout de suite ;
 - Captures d’écran directement dans la note, par l’intermédiaire de l’outil de capture du bureau (sélection d’une zone, d’une fenêtre ou de l’écran) ;
 - Collage d’images depuis le presse-papier (Ctrl+V) et glisser-déposer de fichiers image ;
 - Les images s’adaptent à la largeur de la note quand on la redimensionne, et un double-clic sur une image l’ouvre en grand ;
 - Listes à cocher (Ctrl+L), gras, italique, souligné et barré ;
+- Liens cliquables (Ctrl+clic), collage de Markdown déjà mis en forme et copie d’une note en Markdown ;
 - Huit couleurs, réglage de l’opacité et taille du texte (Ctrl+molette) ;
 - Repli d’une note pour n’en garder que la barre de titre (double-clic sur la barre) ;
 - Raccourcis clavier globaux pour créer une note, l’épingler ou faire une capture sans avoir Collant au premier plan ;
 - Sauvegarde automatique, et corbeille des 30 dernières notes supprimées.
+
+## Markdown
+
+Collant n’a pas de mode édition et de mode aperçu séparés. En effet, la note reste du texte mis en forme, et la syntaxe Markdown sert simplement de raccourci pour la mettre en forme : dès que l’on tape l’espace ou le caractère de fermeture, la syntaxe disparaît et la mise en forme s’applique. Si la transformation n’était pas voulue, Ctrl+Z la retire et redonne le texte tel qu’il a été tapé.
+
+Voici les syntaxes reconnues :
+
+| On tape | On obtient |
+|---|---|
+| `# `, `## `, `### ` en début de ligne | un titre, du plus grand au plus petit |
+| `- `, `* ` ou `+ ` | une liste à puces |
+| `1. ` | une liste numérotée |
+| `[ ] ` ou `[x] ` | une case à cocher, vide ou cochée |
+| `> ` | une citation |
+| `**gras**` ou `__gras__` | du gras |
+| `*italique*` ou `_italique_` | de l’italique |
+| `~~barré~~` | du barré |
+| `` `code` `` | du code |
+| `---` puis Entrée | une ligne de séparation |
+| `https://…` puis espace | un lien, que l’on ouvre avec Ctrl+clic |
+
+De plus, Retour arrière au début d’un titre ou d’une citation la remet en texte normal, et Entrée sur une ligne vide de liste ou de citation permet d’en sortir. Quand on colle du texte qui ressemble à du Markdown (un README par exemple), il est directement mis en forme. À l’inverse, Ctrl+Maj+C copie la note en Markdown, et Ctrl+Maj+V colle sans aucune mise en forme. Pour le collage et l’export, Collant utilise le parseur Markdown déjà inclus dans Qt, ce qui évite d’ajouter une dépendance. Le rappel de toutes ces syntaxes est aussi disponible dans le menu « … », rubrique Markdown.
 
 ## Installation
 
@@ -63,7 +87,10 @@ Ils sont ensuite modifiables dans Paramètres > Clavier > Raccourcis personnalis
 | Ctrl+N | Nouvelle note |
 | Ctrl+T | Toujours au-dessus / fenêtre normale |
 | Ctrl+Maj+S | Capture d’écran dans la note |
-| Ctrl+V | Coller du texte ou une image |
+| Ctrl+V | Coller du texte, du Markdown ou une image |
+| Ctrl+Maj+V | Coller sans mise en forme |
+| Ctrl+Maj+C | Copier la note en Markdown |
+| Ctrl+clic | Ouvrir un lien |
 | Ctrl+L | Ligne à cocher |
 | Ctrl+B / I / U | Gras / italique / souligné |
 | Ctrl+Maj+X | Barré |
@@ -73,7 +100,7 @@ Ils sont ensuite modifiables dans Paramètres > Clavier > Raccourcis personnalis
 | Ctrl+W | Masquer la note |
 | Ctrl+Maj+Suppr | Supprimer la note |
 
-Le clic droit sur la barre du haut (ou le bouton « … ») ouvre le menu avec les couleurs, l’opacité et la restauration de la dernière note supprimée. Un clic molette sur la barre masque la note.
+Pour garder les notes discrètes, les boutons de la barre du haut n’apparaissent qu’au survol de la note ou quand elle a le focus. Le clic droit sur la barre du haut (ou le bouton « … ») ouvre le menu avec les couleurs, l’opacité et la restauration de la dernière note supprimée. Un clic molette sur la barre masque la note.
 
 ## Commandes
 
@@ -104,7 +131,8 @@ Pour finir, les notes sont enregistrées dans `~/.local/share/collant/` : un fic
 - Recherche dans toutes les notes ;
 - Rappels à une heure donnée ;
 - Synchronisation entre plusieurs ordinateurs ;
-- Export d’une note en Markdown ou en image.
+- Export d’une note en image ;
+- Barre verticale à gauche des citations (Qt ne permet pas de bordure sur un paragraphe, elles sont donc pour l’instant en retrait et en italique).
 
 ## Licence
 
