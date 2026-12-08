@@ -21,6 +21,12 @@ def send(command):
 
 
 def listen(on_command, parent=None):
+    probe = QLocalSocket()
+    probe.connectToServer(SERVER_NAME)
+    if probe.waitForConnected(200):
+        # une instance vivante répond : on ne lui vole surtout pas son socket
+        probe.disconnectFromServer()
+        raise RuntimeError("Collant tourne déjà")
     QLocalServer.removeServer(SERVER_NAME)  # socket orphelin d'un crash précédent
     server = QLocalServer(parent)
     server.setSocketOptions(QLocalServer.UserAccessOption)
