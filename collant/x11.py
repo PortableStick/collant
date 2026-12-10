@@ -105,12 +105,14 @@ class Follower:
             ("XDefaultScreen", [ctypes.c_void_p]),
             ("XSync", [ctypes.c_void_p, ctypes.c_int]),
             ("XFlush", [ctypes.c_void_p]),
+            ("XQueryPointer", [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.c_void_p] * 7),
         ):
             getattr(lib, name).argtypes = args
         self.lib = lib
         self.dpy = lib.XOpenDisplay(None)
         self.root = lib.XDefaultRootWindow(self.dpy)
         self.wid = wid
+        self.owner = None
         self.visible = True
 
     def _atom(self, name):
@@ -144,6 +146,9 @@ class Follower:
 
     def set_owner(self, owner_wid):
         # « transient » : GNOME la garde au-dessus du post-it
+        if owner_wid == self.owner:
+            return
+        self.owner = owner_wid
         self.lib.XSetTransientForHint(self.dpy, self.wid, owner_wid)
         self.lib.XFlush(self.dpy)
 
@@ -154,6 +159,15 @@ class Follower:
     def place(self, x, y, w, h):
         self.lib.XMoveResizeWindow(self.dpy, self.wid, x, y, max(1, w), max(1, h))
         self.lib.XFlush(self.dpy)
+
+    def buttons_down(self):
+        """Vrai si un bouton de la souris est enfoncé (ex. pendant un glisser)."""
+        root, child = ctypes.c_ulong(), ctypes.c_ulong()
+        rx, ry, wx, wy = (ctypes.c_int() for _ in range(4))
+        mask = ctypes.c_uint()
+        self.lib.XQueryPointer(self.dpy, self.root, ctypes.byref(root), ctypes.byref(child), ctypes.byref(rx),
+                               ctypes.byref(ry), ctypes.byref(wx), ctypes.byref(wy), ctypes.byref(mask))
+        return bool(mask.value & (0x1F << 8))
 
     def raise_(self):
         self.lib.XRaiseWindow(self.dpy, self.wid)

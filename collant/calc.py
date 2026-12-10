@@ -5,7 +5,7 @@ on retrouve sa fenêtre grâce à son PID, on lui enlève sa bordure, on la ratt
 au post-it, puis on la pose sur la zone prévue et on la fait suivre le post-it.
 """
 
-from PySide6.QtCore import QPoint, QProcess, QProcessEnvironment, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QProcess, QProcessEnvironment, QSize, Qt, QTimer
 from PySide6.QtGui import QCursor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QMenu, QSizeGrip, QToolButton, QVBoxLayout, QWidget,
@@ -113,6 +113,12 @@ class CalcWindow(FramedWindow):
     def frame_color(self):
         return CALC_COLOR
 
+    def xid(self):
+        """Id X11 réel du post-it. QWidget.winId() garde l'ancien id quand Qt recrée
+        la fenêtre (changement de drapeaux), windowHandle().winId() est toujours à jour."""
+        handle = self.windowHandle()
+        return int(handle.winId()) if handle else int(self.winId())
+
     # --- le simulateur ------------------------------------------------------
     def open(self):
         self.show()
@@ -161,7 +167,7 @@ class CalcWindow(FramedWindow):
                 self.status.setText("La fenêtre de la calculatrice n'a pas été trouvée.")
             return
         self.follower = x11.Follower(wid)
-        self.follower.setup(int(self.winId()), self.data["pinned"])
+        self.follower.setup(self.xid(), self.data["pinned"])
         self.status.hide()
         self.slot.show()
         # GNOME place la fenêtre lui-même quand il la prend en charge : on la recale
@@ -172,6 +178,9 @@ class CalcWindow(FramedWindow):
         """Pose la fenêtre du simulateur pile sur la zone prévue du post-it."""
         if not self.follower or not self.isVisible():
             return
+        # Qt recrée parfois la fenêtre du post-it (changement de drapeaux…) :
+        # on rattache le simulateur à la fenêtre actuelle, sinon il passe derrière
+        self.follower.set_owner(self.xid())
         r = self.slot.devicePixelRatioF()
         pos = self.slot.mapToGlobal(QPoint(0, 0))
         self.follower.place(round(pos.x() * r), round(pos.y() * r),
@@ -214,7 +223,7 @@ class CalcWindow(FramedWindow):
             self.show()
         if self.follower:
             # Qt a recréé la fenêtre du post-it : on rattache le simulateur à la nouvelle
-            self.follower.set_owner(int(self.winId()))
+            self.follower.set_owner(self.xid())
             self.follower.set_above(on)
             QTimer.singleShot(50, self._place)
         self.app.save_soon()
@@ -259,7 +268,26 @@ class CalcWindow(FramedWindow):
         super().moveEvent(e)
         self.data["x"], self.data["y"] = self.x(), self.y()
         self._place()  # le simulateur suit le post-it
+        if self.follower:
+            QTimer.singleShot(50, self._bring_front)
         self.app.save_soon()
+
+    def changeEvent(self, e):
+        # clic sur le post-it : GNOME le met au premier plan, on remet la calculatrice devant
+        if e.type() == QEvent.ActivationChange and self.isActiveWindow() and self.follower:
+            self._bring_front()
+        super().changeEvent(e)
+
+    def _bring_front(self):
+        """Remet la calculatrice devant le cadre, une fois le clic relâché
+        (on ne touche à rien pendant que GNOME déplace le post-it)."""
+        if not self.follower:
+            return
+        if self.follower.buttons_down():
+            QTimer.singleShot(100, self._bring_front)
+            return
+        self._place()
+        self.follower.raise_()
 
     def showEvent(self, e):
         super().showEvent(e)
