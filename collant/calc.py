@@ -205,8 +205,14 @@ class CalcWindow(FramedWindow):
             self.embedder.resize(*self.slot.pixel_size())
 
     def _focus_calc(self):
-        if self.embedder and self.isActiveWindow():
-            self.embedder.focus()
+        """Donne le clavier au simulateur. Jamais pendant un clic maintenu : si on le fait
+        pendant que GNOME déplace la fenêtre, le déplacement est annulé."""
+        if not (self.embedder and self.isActiveWindow()):
+            return
+        if self.embedder.buttons_down():
+            QTimer.singleShot(150, self._focus_calc)
+            return
+        self.embedder.focus()
 
     def _drop_container(self):
         self.slot.embedder = None

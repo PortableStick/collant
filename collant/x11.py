@@ -86,6 +86,7 @@ class Embedder:
             ("XSync", [ctypes.c_void_p, ctypes.c_int]),
             ("XFlush", [ctypes.c_void_p]),
             ("XDefaultScreen", [ctypes.c_void_p]),
+            ("XQueryPointer", [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.c_void_p] * 7),
         ):
             getattr(lib, name).argtypes = args
         self.lib = lib
@@ -112,6 +113,19 @@ class Embedder:
         if self.wid:
             self.lib.XMoveResizeWindow(self.dpy, self.wid, 0, 0, max(1, w), max(1, h))
             self.lib.XFlush(self.dpy)
+
+    def buttons_down(self):
+        """Vrai si un bouton de la souris est enfoncé (ex. pendant qu'on déplace la fenêtre)."""
+        if not self.dpy:
+            return False
+        root, child = ctypes.c_ulong(), ctypes.c_ulong()
+        rx, ry, wx, wy = (ctypes.c_int() for _ in range(4))
+        mask = ctypes.c_uint()
+        self.lib.XQueryPointer(
+            self.dpy, self.lib.XDefaultRootWindow(self.dpy), ctypes.byref(root), ctypes.byref(child),
+            ctypes.byref(rx), ctypes.byref(ry), ctypes.byref(wx), ctypes.byref(wy), ctypes.byref(mask),
+        )
+        return bool(mask.value & (0x1F << 8))  # Button1Mask … Button5Mask
 
     def focus(self):
         if self.wid:
