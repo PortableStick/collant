@@ -106,6 +106,9 @@ class Follower:
             ("XSync", [ctypes.c_void_p, ctypes.c_int]),
             ("XFlush", [ctypes.c_void_p]),
             ("XQueryPointer", [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.c_void_p] * 7),
+            ("XTranslateCoordinates", [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+                                       ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+                                       ctypes.POINTER(ctypes.c_ulong)]),
         ):
             getattr(lib, name).argtypes = args
         self.lib = lib
@@ -152,11 +155,38 @@ class Follower:
         self.lib.XSetTransientForHint(self.dpy, self.wid, owner_wid)
         self.lib.XFlush(self.dpy)
 
+    def ensure_states(self, above):
+        """Renvoie les états manquants. GNOME ignore ceux demandés avant d'avoir pris la
+        fenêtre en charge, et les efface quand elle est masquée puis réaffichée."""
+        current = set(_cardinals(self.lib, self.dpy, self.wid, b"_NET_WM_STATE"))
+        skip = [n for n in ("_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER")
+                if self._atom(n) not in current]
+        if skip:
+            self._wm_state(self.ADD, *skip)
+        if self._atom("_NET_WM_STATE_DEMANDS_ATTENTION") in current:
+            # sinon GNOME affiche une notification « Epsilon est prêt »
+            self._wm_state(self.REMOVE, "_NET_WM_STATE_DEMANDS_ATTENTION")
+        if (self._atom("_NET_WM_STATE_ABOVE") in current) != above:
+            self._wm_state(self.ADD if above else self.REMOVE, "_NET_WM_STATE_ABOVE")
+        self.lib.XFlush(self.dpy)
+        return not skip
+
     def set_above(self, on):
         self._wm_state(self.ADD if on else self.REMOVE, "_NET_WM_STATE_ABOVE")
         self.lib.XFlush(self.dpy)
 
+    def window_pos(self, wid):
+        """Position réelle (coin haut-gauche, en pixels écran) d'une fenêtre, lue auprès de X11."""
+        x, y, child = ctypes.c_int(), ctypes.c_int(), ctypes.c_ulong()
+        self.lib.XTranslateCoordinates(self.dpy, wid, self.root, 0, 0,
+                                       ctypes.byref(x), ctypes.byref(y), ctypes.byref(child))
+        return x.value, y.value
+
     def place(self, x, y, w, h):
+        # on ne déplace que si la fenêtre n'est pas déjà au bon endroit (position réelle)
+        if self.window_pos(self.wid) == (x, y) and getattr(self, "_size", None) == (w, h):
+            return
+        self._size = (w, h)
         self.lib.XMoveResizeWindow(self.dpy, self.wid, x, y, max(1, w), max(1, h))
         self.lib.XFlush(self.dpy)
 

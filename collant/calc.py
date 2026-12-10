@@ -99,6 +99,10 @@ class CalcWindow(FramedWindow):
         self.proc = None
         self.follower = None
         self._tries = 0
+        # suivi : on relit la vraie position du post-it auprès de X11, parce que Qt
+        # ne signale pas toujours les déplacements faits à la souris par GNOME
+        self._track = QTimer(self, interval=80, timeout=self._tick)
+        self._ticks = 0
 
         for keys, slot in (("Ctrl+T", self.toggle_pinned), ("Ctrl+W", self.hide)):
             s = QShortcut(QKeySequence(keys), self)
@@ -170,8 +174,11 @@ class CalcWindow(FramedWindow):
         self.follower.setup(self.xid(), self.data["pinned"])
         self.status.hide()
         self.slot.show()
-        # GNOME place la fenêtre lui-même quand il la prend en charge : on la recale
-        for delay in (0, 100, 300, 800):
+        self._ticks = 0
+        self._track.start()
+        # GNOME place la fenêtre (et oublie nos états) quand il la prend en charge :
+        # on recale et on renvoie les états plusieurs fois au début
+        for delay in (0, 100, 300, 800, 1500, 3000):
             QTimer.singleShot(delay, self._place)
 
     def _place(self):
@@ -182,9 +189,21 @@ class CalcWindow(FramedWindow):
         # on rattache le simulateur à la fenêtre actuelle, sinon il passe derrière
         self.follower.set_owner(self.xid())
         r = self.slot.devicePixelRatioF()
-        pos = self.slot.mapToGlobal(QPoint(0, 0))
-        self.follower.place(round(pos.x() * r), round(pos.y() * r),
+        # position du post-it lue auprès de X11 + décalage de la zone dans le post-it
+        fx, fy = self.follower.window_pos(self.xid())
+        off = self.slot.mapTo(self, QPoint(0, 0))
+        self.follower.place(fx + round(off.x() * r), fy + round(off.y() * r),
                             round(self.slot.width() * r), round(self.slot.height() * r))
+
+    def _tick(self):
+        if not self.follower or not self.isVisible():
+            self._track.stop()
+            return
+        self._place()
+        self._ticks += 1
+        # états revérifiés souvent juste après l'affichage, puis environ une fois par seconde
+        if self._ticks % 12 == 0 or (self._ticks < 24 and self._ticks % 3 == 0):
+            self.follower.ensure_states(self.data["pinned"])
 
     def _drop_container(self):
         if self.follower is not None:
@@ -294,7 +313,10 @@ class CalcWindow(FramedWindow):
         if self.follower:
             self.follower.show(self.data["pinned"])
             QTimer.singleShot(0, self._place)
-            QTimer.singleShot(150, self._place)
+            for delay in (150, 500, 1500):
+                QTimer.singleShot(delay, self._place)
+            self._ticks = 0
+            self._track.start()
 
     def hideEvent(self, e):
         super().hideEvent(e)
