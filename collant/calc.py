@@ -1,10 +1,11 @@
 """Le post-it calculatrice : le simulateur NumWorks compilé en local, inséré dans un cadre Collant.
 
 Le simulateur est un programme SDL qui ouvre sa propre fenêtre X11. On le lance,
-on retrouve sa fenêtre grâce à son PID, puis Qt la reparente dans le post-it.
+on retrouve sa fenêtre grâce à son PID, on lui enlève sa bordure, on la rattache
+au post-it, puis on la pose sur la zone prévue et on la fait suivre le post-it.
 """
 
-from PySide6.QtCore import QEvent, QProcess, QProcessEnvironment, QSize, Qt, QTimer
+from PySide6.QtCore import QPoint, QProcess, QProcessEnvironment, QSize, Qt, QTimer
 from PySide6.QtGui import QCursor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QMenu, QSizeGrip, QToolButton, QVBoxLayout, QWidget,
@@ -64,25 +65,6 @@ class CalcBar(QWidget):
         self.win.show_menu(e.globalPos())
 
 
-class Slot(QWidget):
-    """Fenêtre X11 native vide dans laquelle on place la fenêtre du simulateur."""
-
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.setAttribute(Qt.WA_NativeWindow, True)
-        self.setAttribute(Qt.WA_DontCreateNativeAncestors, True)
-        self.embedder = None
-
-    def pixel_size(self):
-        r = self.devicePixelRatioF()
-        return round(self.width() * r), round(self.height() * r)
-
-    def resizeEvent(self, e):
-        super().resizeEvent(e)
-        if self.embedder:
-            self.embedder.resize(*self.pixel_size())
-
-
 class CalcWindow(FramedWindow):
     def __init__(self, app):
         super().__init__()
@@ -106,7 +88,8 @@ class CalcWindow(FramedWindow):
         self.status.setWordWrap(True)
         self.status.setStyleSheet(f"color: {FG};")
         self.body.addWidget(self.status)
-        self.slot = Slot(self)
+        # zone vide sur laquelle on pose la fenêtre du simulateur
+        self.slot = QWidget(self)
         self.slot.hide()
         self.body.addWidget(self.slot, 1)
         self.grip = QSizeGrip(self)
@@ -114,7 +97,7 @@ class CalcWindow(FramedWindow):
         self.grip.setStyleSheet("background: transparent;")
 
         self.proc = None
-        self.embedder = None
+        self.follower = None
         self._tries = 0
 
         for keys, slot in (("Ctrl+T", self.toggle_pinned), ("Ctrl+W", self.hide)):
@@ -137,8 +120,9 @@ class CalcWindow(FramedWindow):
         self.activateWindow()
         if self.proc is None or self.proc.state() == QProcess.NotRunning:
             self.start()
-        else:
-            QTimer.singleShot(100, self._focus_calc)
+        elif self.follower:
+            self._place()
+            self.follower.raise_()
 
     def start(self):
         if not calc_build.installed():
@@ -176,49 +160,27 @@ class CalcWindow(FramedWindow):
             else:
                 self.status.setText("La fenêtre de la calculatrice n'a pas été trouvée.")
             return
-        # 1) on demande au bureau de relâcher la fenêtre…
-        self.embedder = x11.Embedder()
-        self.embedder.withdraw(wid)
-        self._tries = 0
-        QTimer.singleShot(20, self._reparent)
-
-    def _reparent(self):
-        # 2) … on attend qu'il l'ait fait, puis on la met dans le post-it
-        if self.embedder is None:
-            return
-        if not self.embedder.is_withdrawn() and self._tries < 50:
-            self._tries += 1
-            QTimer.singleShot(20, self._reparent)
-            return
+        self.follower = x11.Follower(wid)
+        self.follower.setup(int(self.winId()), self.data["pinned"])
         self.status.hide()
         self.slot.show()
-        self.slot.embedder = self.embedder
-        self.embedder.reparent(int(self.slot.winId()), *self.slot.pixel_size())
-        # SDL remet parfois sa fenêtre à son ancienne position après le reparentage :
-        # on la recale en (0, 0) pendant les premiers instants
-        for delay in (50, 200, 500, 1000, 2000):
-            QTimer.singleShot(delay, self._realign)
-        QTimer.singleShot(100, self._focus_calc)
+        # GNOME place la fenêtre lui-même quand il la prend en charge : on la recale
+        for delay in (0, 100, 300, 800):
+            QTimer.singleShot(delay, self._place)
 
-    def _realign(self):
-        if self.embedder:
-            self.embedder.resize(*self.slot.pixel_size())
-
-    def _focus_calc(self):
-        """Donne le clavier au simulateur. Jamais pendant un clic maintenu : si on le fait
-        pendant que GNOME déplace la fenêtre, le déplacement est annulé."""
-        if not (self.embedder and self.isActiveWindow()):
+    def _place(self):
+        """Pose la fenêtre du simulateur pile sur la zone prévue du post-it."""
+        if not self.follower or not self.isVisible():
             return
-        if self.embedder.buttons_down():
-            QTimer.singleShot(150, self._focus_calc)
-            return
-        self.embedder.focus()
+        r = self.slot.devicePixelRatioF()
+        pos = self.slot.mapToGlobal(QPoint(0, 0))
+        self.follower.place(round(pos.x() * r), round(pos.y() * r),
+                            round(self.slot.width() * r), round(self.slot.height() * r))
 
     def _drop_container(self):
-        self.slot.embedder = None
-        if self.embedder is not None:
-            self.embedder.close()
-            self.embedder = None
+        if self.follower is not None:
+            self.follower.close()
+            self.follower = None
         self.slot.hide()
 
     def _on_exit(self, *_):
@@ -250,6 +212,11 @@ class CalcWindow(FramedWindow):
         if visible:
             self.setGeometry(geo)
             self.show()
+        if self.follower:
+            # Qt a recréé la fenêtre du post-it : on rattache le simulateur à la nouvelle
+            self.follower.set_owner(int(self.winId()))
+            self.follower.set_above(on)
+            QTimer.singleShot(50, self._place)
         self.app.save_soon()
 
     def set_theme(self, theme):
@@ -285,18 +252,26 @@ class CalcWindow(FramedWindow):
         self.grip.move(self.width() - FOLD, self.height() - FOLD)
         self.grip.raise_()
         self.data["w"], self.data["h"] = self.width(), self.height()
+        self._place()
         self.app.save_soon()
 
     def moveEvent(self, e):
         super().moveEvent(e)
         self.data["x"], self.data["y"] = self.x(), self.y()
+        self._place()  # le simulateur suit le post-it
         self.app.save_soon()
 
-    def changeEvent(self, e):
-        # le clavier va à la calculatrice dès que le post-it est au premier plan
-        if e.type() == QEvent.ActivationChange and self.isActiveWindow():
-            QTimer.singleShot(50, self._focus_calc)
-        super().changeEvent(e)
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self.follower:
+            self.follower.show(self.data["pinned"])
+            QTimer.singleShot(0, self._place)
+            QTimer.singleShot(150, self._place)
+
+    def hideEvent(self, e):
+        super().hideEvent(e)
+        if self.follower and not self.app.quitting:
+            self.follower.hide()
 
     def closeEvent(self, e):
         if self.app.quitting:

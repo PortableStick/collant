@@ -68,72 +68,114 @@ def window_of_pid(pid):
         lib.XCloseDisplay(dpy)
 
 
-class Embedder:
-    """Sort une fenêtre de la gestion du bureau et la place dans une fenêtre à nous.
+class _ClientMessage(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("send_event", ctypes.c_int),
+        ("display", ctypes.c_void_p), ("window", ctypes.c_ulong), ("message_type", ctypes.c_ulong),
+        ("format", ctypes.c_int), ("data", ctypes.c_long * 5),
+    ]
 
-    Qt ne sait pas le faire avec une fenêtre déjà gérée par GNOME : il faut d'abord
-    la retirer (withdraw), puis la reparenter, comme le fait le protocole XEmbed.
+
+class _XEvent(ctypes.Union):
+    _fields_ = [("xclient", _ClientMessage), ("pad", ctypes.c_long * 24)]
+
+
+class Follower:
+    """Pilote la fenêtre du simulateur, qui reste une fenêtre à part entière :
+    sans bordure, rattachée au post-it, hors de la barre des tâches, et placée
+    à la main sur la zone prévue du post-it.
+
+    (La reparenter dans le post-it, façon XEmbed, empêchait GNOME de déplacer
+    le post-it et la détruisait quand Qt recréait sa fenêtre.)
     """
 
-    def __init__(self):
+    ADD, REMOVE = 1, 0
+
+    def __init__(self, wid):
         lib = _x()
         for name, args in (
-            ("XWithdrawWindow", [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int]),
-            ("XReparentWindow", [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int, ctypes.c_int]),
-            ("XMapWindow", [ctypes.c_void_p, ctypes.c_ulong]),
             ("XMoveResizeWindow", [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.c_uint, ctypes.c_uint]),
-            ("XSetInputFocus", [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]),
+            ("XMapWindow", [ctypes.c_void_p, ctypes.c_ulong]),
+            ("XRaiseWindow", [ctypes.c_void_p, ctypes.c_ulong]),
+            ("XWithdrawWindow", [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int]),
+            ("XSetTransientForHint", [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong]),
+            ("XChangeProperty", [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int,
+                                 ctypes.c_int, ctypes.c_void_p, ctypes.c_int]),
+            ("XSendEvent", [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long, ctypes.c_void_p]),
+            ("XDefaultScreen", [ctypes.c_void_p]),
             ("XSync", [ctypes.c_void_p, ctypes.c_int]),
             ("XFlush", [ctypes.c_void_p]),
-            ("XDefaultScreen", [ctypes.c_void_p]),
-            ("XQueryPointer", [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.c_void_p] * 7),
         ):
             getattr(lib, name).argtypes = args
         self.lib = lib
         self.dpy = lib.XOpenDisplay(None)
-        self.wid = None
-
-    def withdraw(self, wid):
+        self.root = lib.XDefaultRootWindow(self.dpy)
         self.wid = wid
-        self.lib.XWithdrawWindow(self.dpy, wid, self.lib.XDefaultScreen(self.dpy))
+        self.visible = True
+
+    def _atom(self, name):
+        return self.lib.XInternAtom(self.dpy, name.encode(), 0)
+
+    def _wm_state(self, action, *states):
+        ev = _XEvent()
+        m = ev.xclient
+        m.type = 33  # ClientMessage
+        m.send_event = 1
+        m.display = self.dpy
+        m.window = self.wid
+        m.message_type = self._atom("_NET_WM_STATE")
+        m.format = 32
+        m.data[0] = action
+        m.data[1] = self._atom(states[0])
+        m.data[2] = self._atom(states[1]) if len(states) > 1 else 0
+        m.data[3] = 1  # demande venant d'une application normale
+        mask = (1 << 19) | (1 << 20)  # SubstructureNotify | SubstructureRedirect
+        self.lib.XSendEvent(self.dpy, self.root, 0, mask, ctypes.byref(ev))
+
+    def setup(self, owner_wid, above):
+        """Pas de bordure, rattachée au post-it, invisible dans la barre des tâches."""
+        hints = (ctypes.c_long * 5)(2, 0, 0, 0, 0)  # flags=decorations, decorations=0
+        motif = self._atom("_MOTIF_WM_HINTS")
+        self.lib.XChangeProperty(self.dpy, self.wid, motif, motif, 32, 0, hints, 5)
+        self.set_owner(owner_wid)
+        self._wm_state(self.ADD, "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER")
+        self.set_above(above)
         self.lib.XSync(self.dpy, 0)
 
-    def is_withdrawn(self):
-        # le bureau a relâché la fenêtre quand elle n'a plus de WM_STATE « normal »
-        state = _cardinals(self.lib, self.dpy, self.wid, b"WM_STATE")
-        return not state or state[0] == 0
+    def set_owner(self, owner_wid):
+        # « transient » : GNOME la garde au-dessus du post-it
+        self.lib.XSetTransientForHint(self.dpy, self.wid, owner_wid)
+        self.lib.XFlush(self.dpy)
 
-    def reparent(self, parent, w, h):
-        self.lib.XReparentWindow(self.dpy, self.wid, parent, 0, 0)
-        self.lib.XMoveResizeWindow(self.dpy, self.wid, 0, 0, max(1, w), max(1, h))
-        self.lib.XMapWindow(self.dpy, self.wid)
-        self.lib.XSync(self.dpy, 0)
+    def set_above(self, on):
+        self._wm_state(self.ADD if on else self.REMOVE, "_NET_WM_STATE_ABOVE")
+        self.lib.XFlush(self.dpy)
 
-    def resize(self, w, h):
-        if self.wid:
-            self.lib.XMoveResizeWindow(self.dpy, self.wid, 0, 0, max(1, w), max(1, h))
+    def place(self, x, y, w, h):
+        self.lib.XMoveResizeWindow(self.dpy, self.wid, x, y, max(1, w), max(1, h))
+        self.lib.XFlush(self.dpy)
+
+    def raise_(self):
+        self.lib.XRaiseWindow(self.dpy, self.wid)
+        self.lib.XFlush(self.dpy)
+
+    def hide(self):
+        if self.visible:
+            self.lib.XWithdrawWindow(self.dpy, self.wid, self.lib.XDefaultScreen(self.dpy))
             self.lib.XFlush(self.dpy)
+            self.visible = False
 
-    def buttons_down(self):
-        """Vrai si un bouton de la souris est enfoncé (ex. pendant qu'on déplace la fenêtre)."""
-        if not self.dpy:
-            return False
-        root, child = ctypes.c_ulong(), ctypes.c_ulong()
-        rx, ry, wx, wy = (ctypes.c_int() for _ in range(4))
-        mask = ctypes.c_uint()
-        self.lib.XQueryPointer(
-            self.dpy, self.lib.XDefaultRootWindow(self.dpy), ctypes.byref(root), ctypes.byref(child),
-            ctypes.byref(rx), ctypes.byref(ry), ctypes.byref(wx), ctypes.byref(wy), ctypes.byref(mask),
-        )
-        return bool(mask.value & (0x1F << 8))  # Button1Mask … Button5Mask
-
-    def focus(self):
-        if self.wid:
-            self.lib.XSetInputFocus(self.dpy, self.wid, 2, 0)  # RevertToParent, CurrentTime
+    def show(self, above):
+        if not self.visible:
+            # fenêtre retirée : le bureau a effacé ses états, on les pose avant de l'afficher
+            names = ["_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER"] + (["_NET_WM_STATE_ABOVE"] if above else [])
+            atoms = (ctypes.c_ulong * len(names))(*[self._atom(n) for n in names])
+            self.lib.XChangeProperty(self.dpy, self.wid, self._atom("_NET_WM_STATE"), 4, 32, 0, atoms, len(names))  # 4 = XA_ATOM
+            self.lib.XMapWindow(self.dpy, self.wid)
             self.lib.XFlush(self.dpy)
+            self.visible = True
 
     def close(self):
         if self.dpy:
             self.lib.XCloseDisplay(self.dpy)
             self.dpy = None
-        self.wid = None
