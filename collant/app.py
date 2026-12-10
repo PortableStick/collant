@@ -12,6 +12,7 @@ COMMANDS = {
     "toggle": "affiche / masque toutes les notes",
     "show": "affiche toutes les notes",
     "hide": "masque toutes les notes",
+    "calc": "ouvre / masque la calculatrice NumWorks",
     "restore": "restaure la dernière note supprimée",
     "quit": "ferme Collant",
 }
@@ -33,6 +34,10 @@ def parse_args(argv):
                    help="lance Collant (notes visibles) à l'ouverture de session")
     p.add_argument("--menu-entry", action="store_true",
                    help="ajoute Collant au menu des applications")
+    p.add_argument("--build-calc", action="store_true",
+                   help="télécharge et compile la calculatrice NumWorks (Epsilon) en local")
+    p.add_argument("--remove-calc", action="store_true",
+                   help="supprime la calculatrice compilée et son code source")
     p.add_argument("--native-wayland", action="store_true",
                    help="tourne en Wayland natif (mais « toujours au-dessus » ne marchera pas sous GNOME)")
     return p.parse_args(argv)
@@ -40,6 +45,10 @@ def parse_args(argv):
 
 def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
+
+    if args.build_calc or args.remove_calc:
+        from . import calc_build
+        return calc_build.build() if args.build_calc else calc_build.remove()
 
     if args.install_shortcuts or args.remove_shortcuts or args.autostart or args.menu_entry:
         from . import shortcuts

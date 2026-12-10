@@ -65,6 +65,14 @@ def paint_icon(kind, color, size=40):
         p.drawLine(QPointF(s * .24, s * .46), QPointF(s * .76, s * .46))
         p.drawLine(QPointF(s * .5, s * .46), QPointF(s * .5, s * .88))
         p.restore()
+    elif kind == "calc":
+        p.drawRoundedRect(QRectF(s * .24, s * .12, s * .52, s * .76), s * .08, s * .08)
+        p.drawRect(QRectF(s * .34, s * .22, s * .32, s * .14))
+        p.setBrush(QColor(color))
+        p.setPen(Qt.NoPen)
+        for row in (.5, .63, .76):
+            for col in (.38, .5, .62):
+                p.drawEllipse(QPointF(s * col, s * row), s * .035, s * .035)
     elif kind == "shot":
         p.drawRoundedRect(QRectF(s * .14, s * .3, s * .72, s * .5), s * .08, s * .08)
         p.drawLine(QPointF(s * .38, s * .3), QPointF(s * .44, s * .2))
@@ -366,6 +374,7 @@ class TitleBar(QWidget):
         self.new_btn = btn("new", "Nouvelle note  (Ctrl+N)", note.app.new_note)
         self.pin_btn = btn("pin", "Toujours au-dessus  (Ctrl+T)", note.toggle_pinned)
         self.shot_btn = btn("shot", "Capture d'écran  (Ctrl+Shift+S)", note.capture)
+        self.calc_btn = btn("calc", "Calculatrice NumWorks  (Ctrl+K)", note.app.toggle_calc)
         self.title = QLabel(self)
         self.title.setAttribute(Qt.WA_TransparentForMouseEvents)
         lay.addWidget(self.title, 1)
@@ -373,13 +382,13 @@ class TitleBar(QWidget):
         self.close_btn = btn("close", "Supprimer la note  (Ctrl+Shift+Suppr)\nrécupérable via « Restaurer »", note.delete)
 
     def set_buttons_visible(self, show):
-        for b in (self.new_btn, self.shot_btn, self.menu_btn, self.close_btn):
+        for b in (self.new_btn, self.shot_btn, self.calc_btn, self.menu_btn, self.close_btn):
             b.setVisible(show)
         # la punaise reste visible quand la note est épinglée, c'est l'indicateur
         self.pin_btn.setVisible(show or self.note.data.get("pinned", False))
 
     def recolor(self, fg, pinned):
-        for b in (self.new_btn, self.pin_btn, self.shot_btn, self.menu_btn, self.close_btn):
+        for b in (self.new_btn, self.pin_btn, self.shot_btn, self.calc_btn, self.menu_btn, self.close_btn):
             kind = b.property("kind")
             if kind == "pin" and pinned:
                 kind = "pinned"
@@ -398,17 +407,108 @@ class TitleBar(QWidget):
         self.note.show_menu(e.globalPos())
 
 
-class NoteWindow(QWidget):
-    changed = Signal(str)
+class FramedWindow(QWidget):
+    """Le cadre commun aux post-it : coins arrondis, coin corné, redimensionnement par les bords."""
 
-    def __init__(self, app, nid, data):
+    def __init__(self):
         super().__init__(None, Qt.Window | Qt.FramelessWindowHint)
-        self.app = app
-        self.nid = nid
-        self.data = data
         self.setAttribute(Qt.WA_DeleteOnClose, False)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setMouseTracking(True)
+
+    def frame_color(self):
+        return COLORS["jaune"]
+
+    def frame_rolled(self):
+        return False
+
+    def paintEvent(self, e):
+        bg = QColor(self.frame_color())
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        rolled = self.frame_rolled()
+
+        # corps de la note, avec le coin en bas à droite coupé
+        path = QPainterPath()
+        path.moveTo(r.left() + RADIUS, r.top())
+        path.lineTo(r.right() - RADIUS, r.top())
+        path.quadTo(r.right(), r.top(), r.right(), r.top() + RADIUS)
+        if rolled:
+            path.lineTo(r.right(), r.bottom() - RADIUS)
+            path.quadTo(r.right(), r.bottom(), r.right() - RADIUS, r.bottom())
+        else:
+            path.lineTo(r.right(), r.bottom() - FOLD)
+            path.lineTo(r.right() - FOLD, r.bottom())
+        path.lineTo(r.left() + RADIUS, r.bottom())
+        path.quadTo(r.left(), r.bottom(), r.left(), r.bottom() - RADIUS)
+        path.lineTo(r.left(), r.top() + RADIUS)
+        path.quadTo(r.left(), r.top(), r.left() + RADIUS, r.top())
+        p.setPen(QPen(bg.darker(125), 1))
+        p.setBrush(bg)
+        p.drawPath(path)
+
+        # barre du haut un peu plus foncée
+        p.save()
+        p.setClipPath(path)
+        p.fillRect(QRectF(0, 0, self.width(), TITLE_H), bg.darker(106))
+        p.restore()
+
+        if not rolled:
+            # le coin corné
+            fold = QPainterPath()
+            fold.moveTo(r.right(), r.bottom() - FOLD)
+            fold.lineTo(r.right() - FOLD + 3, r.bottom() - FOLD + 3)
+            fold.quadTo(r.right() - FOLD, r.bottom() - FOLD, r.right() - FOLD, r.bottom())
+            fold.closeSubpath()
+            p.setPen(QPen(bg.darker(135), 1))
+            p.setBrush(bg.darker(118))
+            p.drawPath(fold)
+        p.end()
+
+    # --- redimensionnement par les bords -------------------------------
+    def _edges(self, pos):
+        r = self.rect()
+        e = Qt.Edges()
+        if pos.x() <= EDGE:
+            e |= Qt.LeftEdge
+        if pos.x() >= r.width() - EDGE:
+            e |= Qt.RightEdge
+        if pos.y() <= 3:
+            e |= Qt.TopEdge
+        if pos.y() >= r.height() - EDGE:
+            e |= Qt.BottomEdge
+        return e
+
+    def mouseMoveEvent(self, e):
+        edges = self._edges(e.position().toPoint())
+        cursors = {
+            Qt.LeftEdge: Qt.SizeHorCursor, Qt.RightEdge: Qt.SizeHorCursor,
+            Qt.TopEdge: Qt.SizeVerCursor, Qt.BottomEdge: Qt.SizeVerCursor,
+            Qt.LeftEdge | Qt.TopEdge: Qt.SizeFDiagCursor, Qt.RightEdge | Qt.BottomEdge: Qt.SizeFDiagCursor,
+            Qt.RightEdge | Qt.TopEdge: Qt.SizeBDiagCursor, Qt.LeftEdge | Qt.BottomEdge: Qt.SizeBDiagCursor,
+        }
+        self.setCursor(cursors.get(edges, Qt.ArrowCursor))
+        super().mouseMoveEvent(e)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            edges = self._edges(e.position().toPoint())
+            if edges:
+                self.windowHandle().startSystemResize(edges)
+                return
+            self.windowHandle().startSystemMove()
+        super().mousePressEvent(e)
+
+
+class NoteWindow(FramedWindow):
+    changed = Signal(str)
+
+    def __init__(self, app, nid, data):
+        super().__init__()
+        self.app = app
+        self.nid = nid
+        self.data = data
         self._hover = False
         self.setMinimumSize(150, TITLE_H + 6)
 
@@ -469,6 +569,7 @@ class NoteWindow(QWidget):
         sc("Ctrl+-", lambda: self.zoom(-1))
         sc("Ctrl+0", lambda: self.zoom(0))
         sc("Ctrl+R", self.toggle_rolled)
+        sc("Ctrl+K", self.app.toggle_calc)
         sc("Ctrl+Shift+V", self.edit.paste_plain)
         sc("Ctrl+Shift+C", self.copy_markdown)
         for i, name in enumerate(COLORS, start=1):
@@ -519,49 +620,11 @@ class NoteWindow(QWidget):
         self._sync_buttons()
         self.update()
 
-    def paintEvent(self, e):
-        bg = QColor(COLORS.get(self.data["color"], COLORS["jaune"]))
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        rolled = self.data.get("rolled", False)
+    def frame_color(self):
+        return COLORS.get(self.data["color"], COLORS["jaune"])
 
-        # corps de la note, avec le coin en bas à droite coupé
-        path = QPainterPath()
-        path.moveTo(r.left() + RADIUS, r.top())
-        path.lineTo(r.right() - RADIUS, r.top())
-        path.quadTo(r.right(), r.top(), r.right(), r.top() + RADIUS)
-        if rolled:
-            path.lineTo(r.right(), r.bottom() - RADIUS)
-            path.quadTo(r.right(), r.bottom(), r.right() - RADIUS, r.bottom())
-        else:
-            path.lineTo(r.right(), r.bottom() - FOLD)
-            path.lineTo(r.right() - FOLD, r.bottom())
-        path.lineTo(r.left() + RADIUS, r.bottom())
-        path.quadTo(r.left(), r.bottom(), r.left(), r.bottom() - RADIUS)
-        path.lineTo(r.left(), r.top() + RADIUS)
-        path.quadTo(r.left(), r.top(), r.left() + RADIUS, r.top())
-        p.setPen(QPen(bg.darker(125), 1))
-        p.setBrush(bg)
-        p.drawPath(path)
-
-        # barre du haut un peu plus foncée
-        p.save()
-        p.setClipPath(path)
-        p.fillRect(QRectF(0, 0, self.width(), TITLE_H), bg.darker(106))
-        p.restore()
-
-        if not rolled:
-            # le coin corné
-            fold = QPainterPath()
-            fold.moveTo(r.right(), r.bottom() - FOLD)
-            fold.lineTo(r.right() - FOLD + 3, r.bottom() - FOLD + 3)
-            fold.quadTo(r.right() - FOLD, r.bottom() - FOLD, r.right() - FOLD, r.bottom())
-            fold.closeSubpath()
-            p.setPen(QPen(bg.darker(135), 1))
-            p.setBrush(bg.darker(118))
-            p.drawPath(fold)
-        p.end()
+    def frame_rolled(self):
+        return self.data.get("rolled", False)
 
     def _sync_buttons(self):
         self.bar.set_buttons_visible(self._hover or self.isActiveWindow())
@@ -686,6 +749,7 @@ class NoteWindow(QWidget):
         m.addAction("Replier / déplier\tCtrl+R", self.toggle_rolled)
         m.addAction("Liste à cocher\tCtrl+L", self.edit.toggle_checklist)
         m.addAction("Capture d'écran\tCtrl+Shift+S", self.capture)
+        m.addAction("Calculatrice NumWorks\tCtrl+K", self.app.toggle_calc)
         md = m.addMenu("Markdown")
         md.addAction("Copier en Markdown\tCtrl+Shift+C", self.copy_markdown)
         md.addAction("Coller sans mise en forme\tCtrl+Shift+V", self.edit.paste_plain)
@@ -716,40 +780,6 @@ class NoteWindow(QWidget):
 
     def delete(self):
         self.app.delete_note(self.nid)
-
-    # --- redimensionnement par les bords -------------------------------
-    def _edges(self, pos):
-        r = self.rect()
-        e = Qt.Edges()
-        if pos.x() <= EDGE:
-            e |= Qt.LeftEdge
-        if pos.x() >= r.width() - EDGE:
-            e |= Qt.RightEdge
-        if pos.y() <= 3:
-            e |= Qt.TopEdge
-        if pos.y() >= r.height() - EDGE:
-            e |= Qt.BottomEdge
-        return e
-
-    def mouseMoveEvent(self, e):
-        edges = self._edges(e.position().toPoint())
-        cursors = {
-            Qt.LeftEdge: Qt.SizeHorCursor, Qt.RightEdge: Qt.SizeHorCursor,
-            Qt.TopEdge: Qt.SizeVerCursor, Qt.BottomEdge: Qt.SizeVerCursor,
-            Qt.LeftEdge | Qt.TopEdge: Qt.SizeFDiagCursor, Qt.RightEdge | Qt.BottomEdge: Qt.SizeFDiagCursor,
-            Qt.RightEdge | Qt.TopEdge: Qt.SizeBDiagCursor, Qt.LeftEdge | Qt.BottomEdge: Qt.SizeBDiagCursor,
-        }
-        self.setCursor(cursors.get(edges, Qt.ArrowCursor))
-        super().mouseMoveEvent(e)
-
-    def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            edges = self._edges(e.position().toPoint())
-            if edges:
-                self.windowHandle().startSystemResize(edges)
-                return
-            self.windowHandle().startSystemMove()
-        super().mousePressEvent(e)
 
     # --- événements -----------------------------------------------------
     def _on_text(self):

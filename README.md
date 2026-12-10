@@ -17,6 +17,7 @@ On peut en ouvrir autant que l’on veut, y coller du texte, des listes à coche
 - Huit couleurs, réglage de l’opacité et taille du texte (Ctrl+molette) ;
 - Repli d’une note pour n’en garder que la barre de titre (double-clic sur la barre) ;
 - Raccourcis clavier globaux pour créer une note, l’épingler ou faire une capture sans avoir Collant au premier plan ;
+- Une calculatrice NumWorks dans un post-it, compilée à partir du code source officiel (voir plus bas) ;
 - Sauvegarde automatique, et corbeille des 30 dernières notes supprimées.
 
 ## Markdown
@@ -40,6 +41,22 @@ Voici les syntaxes reconnues :
 | `https://…` puis espace | un lien, que l’on ouvre avec Ctrl+clic |
 
 De plus, Retour arrière au début d’un titre ou d’une citation la remet en texte normal, et Entrée sur une ligne vide de liste ou de citation permet d’en sortir. Quand on colle du texte qui ressemble à du Markdown (un README par exemple), il est directement mis en forme. À l’inverse, Ctrl+Maj+C copie la note en Markdown, et Ctrl+Maj+V colle sans aucune mise en forme. Pour le collage et l’export, Collant utilise le parseur Markdown déjà inclus dans Qt, ce qui évite d’ajouter une dépendance. Le rappel de toutes ces syntaxes est aussi disponible dans le menu « … », rubrique Markdown.
+
+## Calculatrice NumWorks
+
+Collant peut afficher la calculatrice graphique NumWorks dans un post-it, avec le même cadre que les notes. Il ne s’agit pas de la page web de l’émulateur : on récupère le code source d’Epsilon (le logiciel des calculatrices NumWorks, publié sur GitHub), et on compile son simulateur Linux directement sur votre machine. Pour ce faire, il suffit de lancer une fois :
+
+```bash
+collant --build-calc
+```
+
+Cette commande télécharge le code source (environ 60 Mo), installe les outils Python de compilation dans un environnement à part, puis compile le simulateur, ce qui prend quelques minutes. S’il manque des paquets, la commande les liste avec la ligne `dnf` ou `apt` à lancer. Le programme obtenu est rangé dans `~/.local/share/collant/numworks/`, et `collant --remove-calc` le supprime avec son code source.
+
+Ensuite, la calculatrice s’ouvre avec le bouton calculatrice d’une note, Ctrl+K dans une note, Super+Maj+C n’importe où, ou `collant calc`. Elle s’ouvre épinglée au-dessus des autres fenêtres, et le menu « … » permet de passer en thème sombre ou de la redémarrer.
+
+Pour l’intégrer, Collant lance le simulateur, retrouve sa fenêtre X11 grâce à son numéro de processus, demande au bureau de la relâcher puis la place dans le post-it (c’est le principe du protocole XEmbed). Le simulateur reste un programme séparé, qui utilise environ 18 Mo de mémoire. Masquer le post-it garde les calculs en cours, et « Fermer » dans le menu arrête le simulateur pour libérer cette mémoire.
+
+Le code d’Epsilon appartient à NumWorks (tous droits réservés) et NumWorks est une marque déposée. C’est pour cela que Collant ne contient ni ce code ni le programme compilé : tout est téléchargé depuis le dépôt officiel et compilé chez vous, pour votre usage personnel.
 
 ## Installation
 
@@ -77,8 +94,9 @@ Voici les raccourcis ajoutés :
 | Super+Maj+P | Toujours au-dessus (sur la dernière note utilisée) |
 | Super+Maj+S | Nouvelle note avec une capture d’écran |
 | Super+Maj+H | Afficher / masquer toutes les notes |
+| Super+Maj+C | Calculatrice NumWorks |
 
-Ils sont ensuite modifiables dans Paramètres > Clavier > Raccourcis personnalisés, et `collant --remove-shortcuts` les retire. Sur un autre bureau (KDE, XFCE…), il faut créer ces raccourcis à la main dans les réglages du clavier, avec les commandes `collant new`, `collant top`, `collant capture` et `collant toggle`.
+Ils sont ensuite modifiables dans Paramètres > Clavier > Raccourcis personnalisés, et `collant --remove-shortcuts` les retire. Sur un autre bureau (KDE, XFCE…), il faut créer ces raccourcis à la main dans les réglages du clavier, avec les commandes `collant new`, `collant top`, `collant capture`, `collant toggle` et `collant calc`.
 
 ## Raccourcis dans une note
 
@@ -97,6 +115,7 @@ Ils sont ensuite modifiables dans Paramètres > Clavier > Raccourcis personnalis
 | Ctrl+1 à Ctrl+8 | Couleur de la note |
 | Ctrl+molette, Ctrl+plus / moins / 0 | Taille du texte |
 | Ctrl+R | Replier / déplier |
+| Ctrl+K | Calculatrice NumWorks |
 | Ctrl+W | Masquer la note |
 | Ctrl+Maj+Suppr | Supprimer la note |
 
@@ -112,6 +131,7 @@ collant top        bascule « toujours au-dessus » sur la dernière note utilis
 collant toggle     affiche / masque toutes les notes
 collant show       affiche toutes les notes
 collant hide       masque toutes les notes
+collant calc       ouvre / masque la calculatrice NumWorks
 collant restore    restaure la dernière note supprimée
 collant quit       ferme Collant
 ```

@@ -38,6 +38,7 @@ class Store:
         IMG_DIR.mkdir(parents=True, exist_ok=True)
         self.notes = {}
         self.trash = []
+        self.extra = {}  # réglages hors notes (la calculatrice…)
         self.load()
 
     def load(self):
@@ -52,11 +53,12 @@ class Store:
         for nid, note in data.get("notes", {}).items():
             self.notes[nid] = {**DEFAULT_NOTE, **note}
         self.trash = data.get("trash", [])
+        self.extra = data.get("extra", {})
 
     def save(self):
         tmp = NOTES_FILE.with_suffix(".tmp")
         tmp.write_text(
-            json.dumps({"notes": self.notes, "trash": self.trash}, ensure_ascii=False, indent=1),
+            json.dumps({"notes": self.notes, "trash": self.trash, "extra": self.extra}, ensure_ascii=False, indent=1),
             encoding="utf-8",
         )
         os.replace(tmp, NOTES_FILE)

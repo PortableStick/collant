@@ -21,6 +21,7 @@ SHORTCUTS = [
     ("top", "Collant : toujours au-dessus", "top", "<Super><Shift>p"),
     ("capture", "Collant : note + capture", "capture", "<Super><Shift>s"),
     ("toggle", "Collant : afficher / masquer", "toggle", "<Super><Shift>h"),
+    ("calc", "Collant : calculatrice NumWorks", "calc", "<Super><Shift>c"),
 ]
 
 

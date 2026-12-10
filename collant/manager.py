@@ -51,6 +51,7 @@ class Collant(QApplication):
         self.shot.finished.connect(self._capture_finished)
 
         self.server = ipc.listen(self.run_command, self)
+        self.calc = None
         self._tray()
 
     # --- démarrage ------------------------------------------------------
@@ -95,6 +96,8 @@ class Collant(QApplication):
             self.show_all()
         elif cmd == "hide":
             self.hide_all()
+        elif cmd == "calc":
+            self.toggle_calc()
         elif cmd == "restore":
             self.restore_last()
         elif cmd == "quit":
@@ -162,8 +165,23 @@ class Collant(QApplication):
             self._show(self._make_window(nid, self.store.notes[nid]))
             self.store.save()
 
+    def save_soon(self):
+        self._save_timer.start()
+
+    def toggle_calc(self):
+        """Ouvre la calculatrice, ou la masque si elle est déjà au premier plan."""
+        from .calc import CalcWindow  # chargé seulement quand on s'en sert
+        if self.calc is None:
+            self.calc = CalcWindow(self)
+        if self.calc.isVisible() and self.calc.isActiveWindow():
+            self.calc.hide()
+        else:
+            self.calc.open()
+
     def quit_app(self):
         self.quitting = True
+        if self.calc is not None:
+            self.calc.stop()
         self.store.save()
         self.quit()
 
@@ -195,6 +213,7 @@ class Collant(QApplication):
         m = QMenu()
         m.addAction("Nouvelle note", self.new_note)
         m.addAction("Nouvelle note avec capture", lambda: self.run_command("capture"))
+        m.addAction("Calculatrice NumWorks", self.toggle_calc)
         m.addSeparator()
         m.addAction("Afficher toutes les notes", self.show_all)
         m.addAction("Masquer toutes les notes", self.hide_all)
